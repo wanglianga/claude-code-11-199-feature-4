@@ -1,33 +1,39 @@
-import { AREA, WIDTH, HEIGHT, decodeRgbaToSlots } from './imaging';
+import { REGION_PIXELS } from './regions';
 
 /**
- * 画布读回预算计量。
+ * 画布读回预算计量（红墨核查版）。
  *
- * 题目约束：六次核对中，为比较而从「实际画布」累计读回的原生像素最多 130000 个，
- * 覆盖与重复读取都计入。外部验收通过截图读取画面不计入本预算。
+ * 题目约束：从导航到最后一个结果，为统计而从「实际画布」累计读回的原生像素
+ * 最多 40000 个，覆盖与重复读取都计入（同一区域回查、换版后重读都照常累计）。
  *
- * 因此本应用只在点击「核对回读」时，对实际的 #device-view 画布执行一次
- * getImageData（192×96 = 18432 原生像素）；目标侧使用所选位置加载并绘制的
- * 权威色槽，不在核对路径上重复读画布。六次核对合计 6 × 18432 = 110592，
- * 低于上限并保留余量。切换装向/设备本身不触发任何画布读回。
+ * 旧台缺陷：每点一个小区都 getImageData(0,0,192,96) 把整块画面读回来，
+ * 单次 18432 原生像素；本修订只对实际的 #screen 画布按所选固定区域执行
+ * getImageData(x,y,64,48)，单次 3072 原生像素。
+ * 题面 7 次核查合计 7 × 3072 = 21504，低于 40000 上限并保留余量。
+ * 切换区域 / 版次 / 放大缩回本身不触发任何画布读回。
  */
-export const READBACK_BUDGET_PIXELS = 130_000;
-export const READBACK_READ_PIXELS = AREA; // 单次整画布读回
+export const READBACK_BUDGET_PIXELS = 40_000;
+export const READBACK_READ_PIXELS = REGION_PIXELS; // 单次区域读回 64×48
 
 export interface ReadbackContext {
-  /** 完整核对标识，如 B-0/east-old/0 */
+  /** 核查身份，如 A-0/r0 */
   readonly identity?: string;
   readonly targetKey?: string;
-  readonly device?: string;
-  readonly inverted?: string;
-  readonly sourcePosition?: string;
-  readonly selectedPosition?: string;
+  readonly edition?: string;
+  readonly position?: string;
+  /** 区域序号 0–4 */
+  readonly regionIndex?: string;
+  /** 本次核查时是否处于放大观察 */
+  readonly zoomed?: string;
 }
 
 export interface ReadbackEntry {
   readonly seq: number;
-  readonly purpose: 'inspect-compare';
+  readonly purpose: 'red-ink-inspect';
   readonly canvasId: string;
+  /** 本次 getImageData 的源矩形（原生坐标） */
+  readonly x: number;
+  readonly y: number;
   readonly width: number;
   readonly height: number;
   /** 本次读回的原生像素数（= width*height，覆盖/重复也按此累计） */
@@ -58,17 +64,24 @@ class ReadbackMeter {
   private seq = 0;
 
   /**
-   * 从真实画布读回原生像素并解码为色槽。所有核对比较用的回读都必须经过这里，
-   * 以便预算与读回轨迹可审计。
+   * 从真实画布按区域矩形读回原生像素。所有红墨统计用的回读都必须经过这里，
+   * 以便预算与读回轨迹可审计。缩放不改读回矩形：始终使用区域的原生坐标与尺寸。
    */
-  readCanvasSlots(
+  readCanvasRegion(
     canvas: HTMLCanvasElement,
-    options: { canvasId: string; context?: ReadbackContext; purpose?: ReadbackEntry['purpose'] },
-  ): { slots: Uint8Array; rgba: Uint8ClampedArray; entry: ReadbackEntry } {
+    options: {
+      canvasId: string;
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      context?: ReadbackContext;
+    },
+  ): { rgba: Uint8ClampedArray; entry: ReadbackEntry } {
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) throw new Error(`无法读取画布 #${options.canvasId} 的 2D 上下文`);
-    const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    const pixels = canvas.width * canvas.height;
+    const image = ctx.getImageData(options.x, options.y, options.width, options.height);
+    const pixels = options.width * options.height;
     const cumulative = this.total + pixels;
     if (cumulative > READBACK_BUDGET_PIXELS) {
       throw new ReadbackBudgetExceededError(cumulative, READBACK_BUDGET_PIXELS);
@@ -77,17 +90,19 @@ class ReadbackMeter {
     this.seq += 1;
     const entry: ReadbackEntry = {
       seq: this.seq,
-      purpose: options.purpose ?? 'inspect-compare',
+      purpose: 'red-ink-inspect',
       canvasId: options.canvasId,
-      width: canvas.width,
-      height: canvas.height,
+      x: options.x,
+      y: options.y,
+      width: options.width,
+      height: options.height,
       pixels,
       cumulative,
       context: options.context ?? {},
       at: new Date().toISOString(),
     };
     this.entries.push(entry);
-    return { slots: decodeRgbaToSlots(image.data), rgba: image.data, entry };
+    return { rgba: image.data, entry };
   }
 
   snapshot(): ReadbackSnapshot {
@@ -134,5 +149,3 @@ export function installReadbackHook(): ProofReadbackHook {
   (window as unknown as { __proofReadback?: ProofReadbackHook }).__proofReadback = hook;
   return hook;
 }
-
-export const CANVAS_NATIVE_DIMENSIONS = { width: WIDTH, height: HEIGHT, area: AREA } as const;

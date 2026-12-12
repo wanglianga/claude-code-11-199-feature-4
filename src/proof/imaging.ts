@@ -1,12 +1,13 @@
 /**
  * 电子纸屏原生几何与色槽定义。
  *
- * 目标校样与设备回读均为 192×96 的三色合成色槽：
+ * 展牌为 192×96 的三色合成色槽：
  *   0 = 纸白（paper）
  *   1 = 黑墨（black ink）
  *   2 = 红墨（red ink）
  *
  * 画布 backing store 与色槽一一对应（1 个色槽 = 1 个原生像素）。
+ * 红墨核查只从实际画布按固定区域读回，缩放仅改变 CSS 观察尺寸，不改变统计区域。
  */
 export const WIDTH = 192;
 export const HEIGHT = 96;
@@ -25,6 +26,9 @@ export const PALETTE: ReadonlyArray<readonly [number, number, number, number]> =
   [164, 36, 46, 255], // 红墨
 ];
 
+/** 红墨在模拟屏上的精确 RGB（核查按精确色值识别，非近似） */
+export const RED_RGB = { r: PALETTE[RED][0], g: PALETTE[RED][1], b: PALETTE[RED][2] } as const;
+
 /** 版次 */
 export type Edition = 'A' | 'B';
 
@@ -37,7 +41,7 @@ export interface PositionMeta {
   readonly short: string;
 }
 
-/** 0 东厅 / 1 弧廊（仅查看目标）/ 2 北门 */
+/** 0 东厅 / 1 弧廊 / 2 北门 */
 export const POSITIONS: readonly PositionMeta[] = [
   { value: 0, label: '东厅', short: '东厅' },
   { value: 1, label: '弧廊', short: '弧廊' },
@@ -49,8 +53,7 @@ export function positionLabel(index: number): string {
 }
 
 /**
- * 把色槽数组绘制到 192×96 画布（按原生坐标，不做任何装向变换）。
- * 调用方负责传入该画布应当呈现的方向（设备回读画布可传入实际装向的数据）。
+ * 把色槽数组绘制到 192×96 画布（按原生坐标，不做任何观察倍率变换）。
  */
 export function drawSlots(canvas: HTMLCanvasElement, slots: Uint8Array): void {
   if (slots.length !== AREA) {
@@ -67,34 +70,4 @@ export function drawSlots(canvas: HTMLCanvasElement, slots: Uint8Array): void {
     image.data[i * 4 + 3] = color[3];
   }
   ctx.putImageData(image, 0, 0);
-}
-
-/** 清空画布为透明（CSS 背景仍呈现纸白观感）。 */
-export function clearCanvas(canvas: HTMLCanvasElement): void {
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  ctx?.clearRect(0, 0, WIDTH, HEIGHT);
-}
-
-/**
- * 把实际画布的 RGBA 读回解码回三色槽。
- * 画布内容全部由 {@link drawSlots} 的不透明调色板写出，因此按精确色值归槽；
- * 任何无法识别的颜色保守归为纸白，避免把抗锯齿/外部内容误判为墨色。
- */
-export function decodeRgbaToSlots(rgba: Uint8ClampedArray): Uint8Array {
-  const slots = new Uint8Array(AREA);
-  for (let i = 0; i < AREA; i += 1) {
-    const r = rgba[i * 4];
-    const g = rgba[i * 4 + 1];
-    const b = rgba[i * 4 + 2];
-    let slot: Slot = PAPER;
-    for (let s = 0; s < PALETTE.length; s += 1) {
-      const [pr, pg, pb] = PALETTE[s];
-      if (r === pr && g === pg && b === pb) {
-        slot = s as Slot;
-        break;
-      }
-    }
-    slots[i] = slot;
-  }
-  return slots;
 }

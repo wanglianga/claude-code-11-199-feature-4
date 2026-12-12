@@ -1,9 +1,9 @@
 {
   "name": "e-paper-proof-desk",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.2.0",
   "type": "module",
-  "description": "电子纸展牌现场回读校样（React + TypeScript + Vite）：装向保留、坐标对齐、色槽级签认门禁与画布读回预算",
+  "description": "电子纸展牌红墨覆盖核查（React + TypeScript + Vite）：五个固定区域按原生坐标区域级画布读回、缩放不改统计、40000 原生像素读回预算",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
